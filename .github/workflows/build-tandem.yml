@@ -84,7 +84,7 @@ jobs:
 
   build-windows-cuda:
     if: ${{ inputs.build_windows }}
-    runs-on: windows-latest
+    runs-on: windows-2022   # 原来是 windows-latest，改成 windows-2022 即可
     steps:
       - name: Setup MSVC
         uses: ilammy/msvc-dev-cmd@v1
