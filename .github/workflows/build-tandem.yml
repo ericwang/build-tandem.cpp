@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       cuda_version:
-        description: 'CUDA Toolkit 版本 (官方推荐 13.0~13.4；旧驱动可选 12.8.1)'
+        description: 'CUDA Toolkit 版本 (13.x 需本地驱动 >= 580)'
         required: true
         default: '13.2.0'
         type: string
@@ -16,12 +16,12 @@ on:
       build_linux:
         description: '编译 Linux (Ubuntu 24.04 + CUDA)'
         required: true
-        default: true
+        default: false
         type: boolean
       build_windows:
         description: '编译 Windows (MSVC + CUDA)'
         required: true
-        default: false
+        default: true
         type: boolean
 
 jobs:
@@ -42,14 +42,13 @@ jobs:
       - name: Install Build Tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y git cmake ninja-build build-essential libcurl4-openssl-dev
+          sudo apt-get install -y git cmake ninja-build build-essential
 
       - name: Install CUDA Toolkit
         uses: Jimver/cuda-toolkit@v0.2.36
         with:
           cuda: ${{ inputs.cuda_version }}
           method: 'network'
-          sub-packages: '["crt", "nvcc", "cudart", "cublas", "cublas_dev", "nvml_dev", "nvptxcompiler", "nvvm", "visual_studio_integration"]'
 
       - name: Clone tandem.cpp
         run: |
@@ -62,6 +61,7 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release \
             -DGGML_CUDA=ON \
             -DCMAKE_CUDA_ARCHITECTURES="${{ inputs.cuda_arch }}" \
+            -DLLAMA_OPENSSL=OFF \
             -DGGML_NATIVE=OFF \
             -DGGML_AVX=ON \
             -DGGML_AVX2=ON \
@@ -85,7 +85,7 @@ jobs:
 
   build-windows-cuda:
     if: ${{ inputs.build_windows }}
-    runs-on: windows-2022   # 原来是 windows-latest，改成 windows-2022 即可
+    runs-on: windows-2022
     steps:
       - name: Setup MSVC
         uses: ilammy/msvc-dev-cmd@v1
@@ -98,7 +98,7 @@ jobs:
         with:
           cuda: ${{ inputs.cuda_version }}
           method: 'network'
-          sub-packages: '["crt", "nvcc", "cudart", "cublas", "cublas_dev", "nvptxcompiler", "nvvm", "visual_studio_integration"]'
+          sub-packages: '["crt", "nvcc", "cudart", "cublas", "cublas_dev", "nvml_dev", "nvptxcompiler", "nvvm", "visual_studio_integration"]'
 
       - name: Clone tandem.cpp
         run: |
@@ -111,6 +111,7 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release `
             -DGGML_CUDA=ON `
             -DCMAKE_CUDA_ARCHITECTURES="${{ inputs.cuda_arch }}" `
+            -DLLAMA_OPENSSL=OFF `
             -DGGML_NATIVE=OFF `
             -DGGML_AVX=ON `
             -DGGML_AVX2=ON `
@@ -121,8 +122,12 @@ jobs:
       - name: Package Artifact
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          Copy-Item -Path "tandem.cpp\build\bin\*" -Destination "dist\" -Recurse
-          Copy-Item -Path "tandem.cpp\tandem-run.py" -Destination "dist\"
+          Get-ChildItem -Path "tandem.cpp\build\bin" -File | Where-Object { $_.Extension -in ".exe", ".dll" } | Copy-Item -Destination "dist\" -Force
+          $cudaDlls = Get-ChildItem -Path "$env:CUDA_PATH\bin" -Recurse -Include "cudart64_*.dll","cublas64_*.dll","cublasLt64_*.dll"
+          if ($cudaDlls) {
+            $cudaDlls | Copy-Item -Destination "dist\" -Force
+          }
+          Copy-Item -Path "tandem.cpp\tandem-run.py" -Destination "dist\" -Force
           Compress-Archive -Path "dist\*" -DestinationPath "tandem-windows-cuda-${{ inputs.cuda_version }}.zip"
 
       - name: Upload Windows Artifact
