@@ -1,0 +1,132 @@
+name: Build tandem.cpp
+
+on:
+  workflow_dispatch:
+    inputs:
+      cuda_version:
+        description: 'CUDA Toolkit 版本 (官方推荐 13.0~13.4；旧驱动可选 12.8.1)'
+        required: true
+        default: '13.2.0'
+        type: string
+      cuda_arch:
+        description: '目标显卡算力 (30系=86, 40系=89, 50系=120，多项用分号隔开)'
+        required: true
+        default: '86;89;120'
+        type: string
+      build_linux:
+        description: '编译 Linux (Ubuntu 24.04 + CUDA)'
+        required: true
+        default: true
+        type: boolean
+      build_windows:
+        description: '编译 Windows (MSVC + CUDA)'
+        required: true
+        default: false
+        type: boolean
+
+jobs:
+  build-linux-cuda:
+    if: ${{ inputs.build_linux }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Free Disk Space
+        uses: jlumbroso/free-disk-space@main
+        with:
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: true
+          docker-images: true
+          swap-storage: true
+
+      - name: Install Build Tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y git cmake ninja-build build-essential libcurl4-openssl-dev
+
+      - name: Install CUDA Toolkit
+        uses: Jimver/cuda-toolkit@v0.2.36
+        with:
+          cuda: ${{ inputs.cuda_version }}
+          method: 'network'
+
+      - name: Clone tandem.cpp
+        run: |
+          git clone --depth 1 https://github.com/ewhacc/tandem.cpp.git
+
+      - name: Configure & Build
+        run: |
+          cd tandem.cpp
+          cmake -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DGGML_CUDA=ON \
+            -DCMAKE_CUDA_ARCHITECTURES="${{ inputs.cuda_arch }}" \
+            -DGGML_NATIVE=OFF \
+            -DGGML_AVX=ON \
+            -DGGML_AVX2=ON \
+            -DGGML_FMA=ON \
+            -DGGML_F16C=ON
+          cmake --build build -j --target llama-server llama-cli
+
+      - name: Package Artifact
+        run: |
+          mkdir -p dist
+          cp -a tandem.cpp/build/bin/* dist/
+          cp tandem.cpp/tandem-run.py dist/
+          tar -czvf tandem-linux-cuda-${{ inputs.cuda_version }}.tar.gz -C dist .
+
+      - name: Upload Linux Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tandem-linux-cuda
+          path: tandem-linux-cuda-*.tar.gz
+          retention-days: 7
+
+  build-windows-cuda:
+    if: ${{ inputs.build_windows }}
+    runs-on: windows-latest
+    steps:
+      - name: Setup MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Install Ninja
+        run: choco install ninja -y
+
+      - name: Install CUDA Toolkit
+        uses: Jimver/cuda-toolkit@v0.2.36
+        with:
+          cuda: ${{ inputs.cuda_version }}
+          method: 'network'
+          sub-packages: '["crt", "nvcc", "cudart", "cublas", "cublas_dev", "nvptxcompiler", "nvvm", "visual_studio_integration"]'
+
+      - name: Clone tandem.cpp
+        run: |
+          git clone --depth 1 https://github.com/ewhacc/tandem.cpp.git
+
+      - name: Configure & Build
+        run: |
+          cd tandem.cpp
+          cmake -B build -G Ninja `
+            -DCMAKE_BUILD_TYPE=Release `
+            -DGGML_CUDA=ON `
+            -DCMAKE_CUDA_ARCHITECTURES="${{ inputs.cuda_arch }}" `
+            -DGGML_NATIVE=OFF `
+            -DGGML_AVX=ON `
+            -DGGML_AVX2=ON `
+            -DGGML_FMA=ON `
+            -DGGML_F16C=ON
+          cmake --build build -j --target llama-server llama-cli
+
+      - name: Package Artifact
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item -Path "tandem.cpp\build\bin\*" -Destination "dist\" -Recurse
+          Copy-Item -Path "tandem.cpp\tandem-run.py" -Destination "dist\"
+          Compress-Archive -Path "dist\*" -DestinationPath "tandem-windows-cuda-${{ inputs.cuda_version }}.zip"
+
+      - name: Upload Windows Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tandem-windows-cuda
+          path: tandem-windows-cuda-*.zip
+          retention-days: 7
