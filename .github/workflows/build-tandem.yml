@@ -1,5 +1,8 @@
 name: Build tandem.cpp
 
+permissions:
+  contents: write
+
 on:
   workflow_dispatch:
     inputs:
@@ -23,6 +26,16 @@ on:
         required: true
         default: true
         type: boolean
+      create_release:
+        description: '编译完成后自动发布 GitHub Release'
+        required: true
+        default: true
+        type: boolean
+      release_tag:
+        description: '自定义 Release 标签名 (留空则自动生成日期+构建号，如 tandem-2026.12.16-r5)'
+        required: false
+        default: ''
+        type: string
 
 jobs:
   build-linux-cuda:
@@ -136,3 +149,34 @@ jobs:
           name: tandem-windows-cuda
           path: tandem-windows-cuda-*.zip
           retention-days: 7
+
+  release:
+    needs: [build-linux-cuda, build-windows-cuda]
+    if: ${{ !cancelled() && inputs.create_release && (needs.build-linux-cuda.result == 'success' || needs.build-windows-cuda.result == 'success') && needs.build-linux-cuda.result != 'failure' && needs.build-windows-cuda.result != 'failure' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Determine Release Tag
+        run: |
+          if [ -n "${{ inputs.release_tag }}" ]; then
+            echo "TAG_NAME=${{ inputs.release_tag }}" >> "$GITHUB_ENV"
+          else
+            echo "TAG_NAME=tandem-$(date +'%Y.%m.%d')-r${{ github.run_number }}" >> "$GITHUB_ENV"
+          fi
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ env.TAG_NAME }}
+          name: tandem.cpp (${{ env.TAG_NAME }})
+          body: |
+            自动编译自 `ewhacc/tandem.cpp` 最新代码：
+            - **CUDA 版本**: `${{ inputs.cuda_version }}`
+            - **显卡架构 (`CMAKE_CUDA_ARCHITECTURES`)**: `${{ inputs.cuda_arch }}`
+          files: release-assets/*
+          fail_on_unmatched_files: true
