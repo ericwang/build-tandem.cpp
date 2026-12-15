@@ -4,6 +4,8 @@ permissions:
   contents: write
 
 on:
+  schedule: 
+    - cron: '0 4 * * 1'
   workflow_dispatch:
     inputs:
       cuda_version:
@@ -19,7 +21,7 @@ on:
       build_linux:
         description: '编译 Linux (Ubuntu 24.04 + CUDA)'
         required: true
-        default: false
+        default: true
         type: boolean
       build_windows:
         description: '编译 Windows (MSVC + CUDA)'
